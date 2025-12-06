@@ -1,5 +1,5 @@
 import "dotenv/config"
-import express from "express"
+import express, { json } from "express"
 import { ApiError } from "./utils/ApiError.js";
 import { ApiResponse } from "./utils/ApiResponse.js";
 
@@ -15,7 +15,7 @@ app.get('/api/news', async (req, res) => {
         const { author, min_date, source_name, query } = req.query;
 
         if (!query) {
-            throw new ApiError(401, "Query is required")
+            throw new ApiError(401, "Valid Query is required")
         }
 
         if (!author && !min_date && !source_name && cache[query]) {
@@ -27,7 +27,7 @@ app.get('/api/news', async (req, res) => {
         const result = await fetch(`https://serpapi.com/search.json?engine=google_news&q=${query}&gl=us&hl=en&api_key=${process.env.SERPAPI_API_KEY}`);
         const data = await result.json()
 
-        if (!data || data.search_metadata.status !== "Success") {
+        if (!data || Array.isArray(data) || data.length === 0 || data.search_metadata.status !== "Success") {
             throw new ApiError(500, "Failed to search");
         }
 
@@ -38,23 +38,39 @@ app.get('/api/news', async (req, res) => {
         }
 
         if (author) {
+            console.log(author)
             const authLower = author.toLowerCase()
-            news_results = news_results.filter((n) =>
+            console.log(authLower)
+            const updated_results = news_results.filter((n) =>
                 n.source?.authors?.some((a) => a.toLowerCase().includes(authLower)))
+            if (Array.isArray(updated_results) && updated_results.length === 0) {
+                throw new ApiError(404, "News not found with this author");
+            }
+            news_results = updated_results
         }
+
+        console.log(news_results)
 
         if (min_date) {
             const user_date = new Date(min_date)
-            news_results = news_results.filter((n) =>
+            const updated_results = news_results.filter((n) =>
                 n.iso_date && new Date(n.iso_date) >= user_date
             )
+            if (Array.isArray(updated_results) && updated_results.length === 0) {
+                throw new ApiError(404, "News not found within this date");
+            }
+            news_results = updated_results
         }
 
         if (source_name) {
             const source_name_lower = source_name.toLowerCase()
-            news_results = news_results.filter((n) =>
+            const updated_results = news_results.filter((n) =>
                 n.source?.name.toLowerCase() === source_name_lower
             )
+            if (Array.isArray(updated_results) && updated_results.length === 0) {
+                throw new ApiError(404, "News not found with this source name");
+            }
+            news_results = updated_results
         }
 
         cache[query] = news_results
@@ -166,6 +182,22 @@ app.get('/api/github/repo/:username/:repo', async (req, res) => {
 
     } catch (error) {
         console.error(`githubaApi :: error :: ${error}`);
+        return res.status(error.status || 500).json(
+            new ApiError(error.status || 500, error.message)
+        );
+    }
+})
+
+app.post('/api/webhook', async (req, res) => {
+    try {
+        const { repository } = req.body;
+
+        return res.status(200).json(
+            new ApiResponse(200, repository, "successfully trigerred")
+        );
+
+    } catch (error) {
+        console.error(`webhookApi :: error :: ${error}`);
         return res.status(error.status || 500).json(
             new ApiError(error.status || 500, error.message)
         );
